@@ -7,26 +7,18 @@ using namespace UC;
 #define UnrealMessageBox(...) MessageBoxA(NULL, std::format(__VA_ARGS__).c_str(), "UnrealCore", MB_OK)
 #define CheckAddr(FailMsg) if (!Addr) { UnrealMessageBox(FailMsg); return; }
 
+#define OFFSET_PROP(Type, Name) \
+private: \
+    static inline int32 _offset_##Name = -1; \
+public: \
+    Type& _get_##Name() const { return *(Type*)(int64(this) + _offset_##Name); } \
+    void _put_##Name(Type val) { *(Type*)(int64(this) + _offset_##Name) = val; } \
+    __declspec(property(get = _get_##Name, put = _put_##Name)) Type Name;
+
 namespace UnrealCore
 {
     namespace Offsets
     {
-        static int32 UObject_NamePrivate = -1;
-        static int32 UObject_Class = -1;
-        static int32 UObject_ObjectFlags = -1;
-        static int32 UObject_Outer = -1;
-
-        static int32 UField_Next = -1;
-
-        static int32 UStruct_SuperStruct = -1;
-        static int32 UStruct_Children = -1;
-        static int32 UStruct_Size = -1;
-        static int32 UStruct_Script = -1;
-        static int32 UStruct_ChildProperties = -1;
-
-        static int32 UProperty_Offset = -1;
-        static int32 UProperty_PropertyFlags = -1;
-
         static int32 FField_Next = -1;
         static int32 FField_Name = -1;
         static int32 FField_Class = -1;
@@ -35,12 +27,6 @@ namespace UnrealCore
 
         static int32 FProperty_Offset = -1;
         static int32 FProperty_PropertyFlags = -1;
-
-        static int32 UFunction_ExecFunc = -1;
-        static int32 UFunction_FunctionFlags = -1;
-
-        static int32 UClass_CastFlags = -1;
-        static int32 UClass_DefaultObject = -1;
     }
 
     namespace UnrealOptions
@@ -50,7 +36,6 @@ namespace UnrealCore
         static bool Doubles = false;
         static bool ShortName = false;
         static bool ArrayThing = false;
-        static std::wstring BRMap = L"Athena_Terrain";
         static int32 PropSize = -1;
     }
 
@@ -79,75 +64,59 @@ namespace UnrealCore
 
     class UObjectArray
     {
-    private:
-        FUObjectItem* Fixed_GetObjects()
-        {
-            return *(FUObjectItem**)(int64(this));
-        }
-
-        int32 Fixed_MaxElements()
-        {
-            return *(int32*)(int64(this) + 8);
-        }
-
-        int32 Fixed_NumElements()
-        {
-            return *(int32*)(int64(this) + 12);
-        }
-
-        FUObjectItem* Fixed_GetObjectItem(int32 Index)
-        {
-            if (Index >= 0 && Index < Fixed_NumElements())
-                return &Fixed_GetObjects()[Index];
-
-            return nullptr;
-        }
-
-    private:
-        FUObjectItem** Chunked_GetObjects()
-        {
-            return *(FUObjectItem***)(int64(this));
-        }
-
-        int32 Chunked_MaxElements()
-        {
-            return *(int32*)(int64(this) + 16);
-        }
-
-        int32 Chunked_NumElements()
-        {
-            return *(int32*)(int64(this) + 20);
-        }
-
-        int32 Chunked_MaxChunks()
-        {
-            return *(int32*)(int64(this) + 24);
-        }
-
-        int32 Chunked_NumChunks()
-        {
-            return *(int32*)(int64(this) + 28);
-        }
-
         enum
         {
             NumElementsPerChunk = 64 * 1024,
         };
 
+        OFFSET_PROP(FUObjectItem*, Objects);
+        OFFSET_PROP(int32, MaxElements);
+        OFFSET_PROP(int32, NumElements);
+        OFFSET_PROP(int32, MaxChunks);
+        OFFSET_PROP(int32, NumChunks);
+
+        static void Init()
+        {
+            _offset_Objects = 0;
+
+            if (UnrealOptions::ChunkedObjectArray)
+            {
+                _offset_MaxElements = 16;
+                _offset_NumElements = 20;
+                _offset_MaxChunks = 24;
+                _offset_NumChunks = 28;
+            }
+            else
+            {
+                _offset_MaxElements = 8;
+                _offset_NumElements = 12;
+            }
+        }
+
+    private:
+        FUObjectItem* Fixed_GetObjectItem(int32 Index)
+        {
+            if (Index >= 0 && Index < NumElements)
+                return &Objects[Index];
+
+            return nullptr;
+        }
+
+    private:
         FUObjectItem* Chunked_GetObjectItem(int32 Index)
         {
             const int32 ChunkIndex = Index / NumElementsPerChunk;
             const int32 WithinChunkIndex = Index % NumElementsPerChunk;
-            if (Index < 0 || Index >= Chunked_NumElements())
+            if (Index < 0 || Index >= NumElements)
                 return nullptr;
 
-            if (ChunkIndex >= Chunked_NumChunks())
+            if (ChunkIndex >= NumChunks)
                 return nullptr;
 
-            if (Index >= Chunked_MaxElements())
+            if (Index >= MaxElements)
                 return nullptr;
 
-            FUObjectItem* Chunk = Chunked_GetObjects()[ChunkIndex];
+            FUObjectItem* Chunk = reinterpret_cast<FUObjectItem**>(Objects)[ChunkIndex];
             if (!Chunk)
                 return nullptr;
 
@@ -157,10 +126,7 @@ namespace UnrealCore
     public:
         int32 Num()
         {
-            if (UnrealOptions::ChunkedObjectArray)
-                return Chunked_NumElements();
-
-            return Fixed_NumElements();
+            return NumElements;
         }
 
         FUObjectItem* GetObjectItem(int32 Index)
@@ -188,6 +154,13 @@ namespace UnrealCore
 
     public:
         static inline UObjectArray* Objects = nullptr;
+
+    public:
+        void** VTable;
+        OFFSET_PROP(EObjectFlags, ObjectFlags);
+        OFFSET_PROP(UClass*, ClassPrivate);
+        OFFSET_PROP(FName, NamePrivate);
+        OFFSET_PROP(UObject*, Outer);
 
     public:
         static void Init()
@@ -258,6 +231,53 @@ namespace UnrealCore
 
                 Objects = (UObjectArray*)(Addr);
             }
+
+            // FMemory::Realloc
+            {
+                // 4.1
+                auto Addr = Memcury::Scanner::FindPattern("4C 8B D1 48 8B 0D ? ? ? ? 48 85 C9 75 ? 49 8B CA").GetAs<void*>();
+
+                if (!Addr) // 20.40, 24.40, 26.30
+                    Addr = Memcury::Scanner::FindPattern("48 89 5C 24 ? 48 89 74 24 ? 57 48 83 EC 20 48 8B F1 41 8B D8 48 8B 0D ? ? ? ? 48 8B FA").GetAs<void*>();
+
+                if (!Addr) // Honestly forgot
+                    Addr = Memcury::Scanner::FindPattern("48 89 5C 24 ? 48 89 74 24 ? 57 48 83 EC 20 48 8B F1 41 8B D8 48 8B 0D ? ? ? ? E8").GetAs<void*>();
+
+                if (!Addr) // 7.30
+                    Addr = Memcury::Scanner::FindPattern("48 89 5C 24 ? 48 89 74 24 ? 57 48 83 EC 20 48 8B F1 41 8B D8 48 8B 0D").GetAs<void*>();
+
+                CheckAddr("Failed to find FMemory::Realloc");
+
+                FMemory::Init(Addr);
+            }
+
+            // EngineVersion and GameVersion
+            {
+                static auto SystemLib = UObject::FindObject(L"/Script/Engine.Default__KismetSystemLibrary");
+                static auto Func = UObject::FindFunction(L"/Script/Engine.KismetSystemLibrary.GetEngineVersion");
+                FString Ver;
+                SystemLib->ProcessEvent(Func, &Ver);
+                auto VerStr = Ver.ToString();
+                Ver.Free();
+                EngineVersion = std::stof(VerStr);
+                GameVersion = std::stof(VerStr.substr(VerStr.find_last_of('-') + 1));
+                if (VerStr.starts_with("4.26.1"))
+                    EngineVersion = 4.261f;
+                else if (VerStr.starts_with("5.1.1"))
+                    EngineVersion = 5.11f;
+                UnrealMessageBox("{}\n{}", EngineVersion, GameVersion);
+            }
+
+            UnrealOptions::ChunkedObjectArray = EngineVersion >= 4.22f; // TODO Check 4.21
+            UnrealOptions::FFields = EngineVersion >= 4.25f;
+            UnrealOptions::Doubles = GameVersion >= 21.0f; // FUN FACT: 20.40 uses doubles for FVector, FRotator, etc. BUT in kismet script gets stored as floats!!! There goes an hour of my life!
+            UnrealOptions::ShortName = GameVersion >= 20.0f; // Idk when it happened, probably 20.00
+            UnrealOptions::ArrayThing = EngineVersion >= 5.11f;
+
+            _offset_ObjectFlags = 0x8;
+            _offset_ClassPrivate = 0x10;
+            _offset_NamePrivate = 0x18;
+            _offset_Outer = 0x20; // Even tho FName gets shorter eventually, it pads out to always be these offsets
         }
 
         static UObject* FindObject(const wchar_t* Name)
@@ -279,9 +299,6 @@ namespace UnrealCore
 
         // This ignores default objects
         static UObject* FindFirstObjectOfClass(class UClass* ObjectClass);
-
-    public:
-        void** VTable;
 
     public:
         int32 GetChildOffset(const std::string& Name);
@@ -310,26 +327,6 @@ namespace UnrealCore
             return GetChild<T>(GetChildOffset(Name));
         }
 
-        FName& GetNamePrivate()
-        {
-            return GetChild<FName>(Offsets::UObject_NamePrivate);
-        }
-
-        class UClass* GetClass()
-        {
-            return GetChild<class UClass*>(Offsets::UObject_Class);
-        }
-
-        UObject* GetOuter()
-        {
-            return GetChild<UObject*>(Offsets::UObject_Outer);
-        }
-
-        EObjectFlags GetObjectFlags()
-        {
-            return GetChild<EObjectFlags>(Offsets::UObject_ObjectFlags);
-        }
-
         UFunction* GetFunction(const std::string& Name);
 
     public:
@@ -349,7 +346,7 @@ namespace UnrealCore
         std::string GetName()
         {
             if (this)
-                return GetNamePrivate().ToString();
+                return NamePrivate.ToString();
 
             return "None";
         }
@@ -377,12 +374,12 @@ namespace UnrealCore
 
         std::wstring GetWName()
         {
-            return GetNamePrivate().ToWString();
+            return NamePrivate.ToWString();
         }
 
         bool HasObjectFlag(EObjectFlags Flag)
         {
-            return (GetObjectFlags() & Flag) != EObjectFlags::RF_NoFlags;
+            return (ObjectFlags & Flag) != EObjectFlags::RF_NoFlags;
         }
 
         bool IsDefaultObject()
@@ -400,28 +397,31 @@ namespace UnrealCore
     class UField : public UObject
     {
     public:
-        UField* GetNext()
+        OFFSET_PROP(UField*, Next);
+
+        static void Init()
         {
-            return GetChild<UField*>(Offsets::UField_Next);
+            _offset_Next = 0x28;
         }
     };
 
     class UProperty : public UField
     {
     public:
-        int32 GetOffset()
-        {
-            return GetChild<int32>(Offsets::UProperty_Offset);
-        }
+        OFFSET_PROP(int32, Size);
+        OFFSET_PROP(EPropertyFlags, PropertyFlags);
+        OFFSET_PROP(int32, Offset);
 
-        EPropertyFlags GetPropertyFlags()
+        static void Init()
         {
-            return GetChild<EPropertyFlags>(Offsets::UProperty_PropertyFlags);
+            _offset_Size = 0x34;
+            _offset_PropertyFlags = 0x38;
+            _offset_Offset = 0x44;
         }
 
         bool HasPropertyFlag(EPropertyFlags Flag)
         {
-            return (GetPropertyFlags() & Flag) != CPF_None;
+            return (PropertyFlags & Flag) != CPF_None;
         }
     };
 
@@ -467,8 +467,7 @@ namespace UnrealCore
                 return name.ToString();
             }
 
-            FName name = *(FName*)(int64(this) + Offsets::UObject_NamePrivate);
-            return name.ToString();
+            return reinterpret_cast<UObject*>(this)->GetName();
         }
 
         std::string GetNameSafe()
@@ -492,23 +491,7 @@ namespace UnrealCore
             return ret;
         }
 
-        std::string GetClassName()
-        {
-            if (!this)
-                return "None";
-
-            if (UnrealOptions::FFields)
-            {
-                auto Class = *(void**)(int64(this) + Offsets::FField_Class);
-                if (!Class)
-                    return "None";
-                auto name = *(FName*)(Class);
-                return name.ToString();
-            }
-
-            auto Class = *(UObject**)(int64(this) + Offsets::UObject_Class);
-            return Class->GetName();
-        }
+        std::string GetClassName();
 
         std::string GetFullName()
         {
@@ -521,23 +504,10 @@ namespace UnrealCore
                 return std::format("{} {}", GetClassName(), GetName());
             }
 
-            return ((UObject*)this)->GetFullName();
+            return reinterpret_cast<UObject*>(this)->GetFullName();
         }
 
-        EClassCastFlags GetCastFlags()
-        {
-            if (!this)
-                return CASTCLASS_None;
-
-            if (UnrealOptions::FFields)
-            {
-                auto Class = *(void**)(int64(this) + Offsets::FField_Class);
-                return *(EClassCastFlags*)(int64(Class) + Offsets::FFieldClass_CastFlags);
-            }
-
-            auto Class = *(void**)(int64(this) + Offsets::UObject_Class);
-            return *(EClassCastFlags*)(int64(Class) + Offsets::UClass_CastFlags);
-        }
+        EClassCastFlags GetCastFlags();
 
         bool HasCastFlag(EClassCastFlags Flag)
         {
@@ -555,7 +525,7 @@ namespace UnrealCore
             if (UnrealOptions::FFields)
                 return *(UnrealProperty**)(int64(this) + Offsets::FField_Next);
 
-            return *(UnrealProperty**)(int64(this) + Offsets::UField_Next);
+            return reinterpret_cast<UnrealProperty*>(reinterpret_cast<UField*>(this)->Next);
         }
 
         int32 GetOffset()
@@ -566,7 +536,7 @@ namespace UnrealCore
             if (UnrealOptions::FFields)
                 return *(int32*)(int64(this) + Offsets::FProperty_Offset);
 
-            return *(int32*)(int64(this) + Offsets::UProperty_Offset);
+            return reinterpret_cast<UProperty*>(this)->Offset;
         }
 
         EPropertyFlags GetPropertyFlags()
@@ -577,7 +547,7 @@ namespace UnrealCore
             if (UnrealOptions::FFields)
                 return *(EPropertyFlags*)(int64(this) + Offsets::FProperty_PropertyFlags);
 
-            return *(EPropertyFlags*)(int64(this) + Offsets::UProperty_PropertyFlags);
+            return reinterpret_cast<UProperty*>(this)->PropertyFlags;
         }
 
         int32 GetSize()
@@ -588,7 +558,7 @@ namespace UnrealCore
             if (UnrealOptions::FFields)
                 return *(int32*)(int64(this) + Offsets::FProperty_PropertyFlags - 4);
 
-            return *(int32*)(int64(this) + Offsets::UProperty_PropertyFlags - 4);
+            return reinterpret_cast<UProperty*>(this)->Size;
         }
 
         bool HasPropertyFlag(EPropertyFlags Flag)
@@ -605,35 +575,32 @@ namespace UnrealCore
     class UStruct : public UField
     {
     public:
-        UStruct* GetSuperStruct()
-        {
-            return GetChild<UStruct*>(Offsets::UStruct_SuperStruct);
-        }
+        OFFSET_PROP(UStruct*, Super);
+        OFFSET_PROP(UField*, Children);
+        OFFSET_PROP(UnrealProperty*, ChildProperties);
+        OFFSET_PROP(int32, Size);
+        OFFSET_PROP(TArray<uint8>, Script);
 
-        UField* GetChildren()
+        static void Init()
         {
-            return GetChild<UField*>(Offsets::UStruct_Children);
-        }
+            _offset_Super = 0x30;
+            if (EngineVersion >= 4.22f) // TODO Check 4.21
+                _offset_Super += 0x10;
 
-        UnrealProperty* GetChildProperties()
-        {
-            return GetChild<UnrealProperty*>(Offsets::UStruct_ChildProperties);
-        }
-
-        int32 GetSize()
-        {
-            return GetChild<int32>(Offsets::UStruct_Size);
-        }
-
-        TArray<uint8> GetScript()
-        {
-            return GetChild<TArray<uint8>>(Offsets::UStruct_Script);
+            _offset_Children = _offset_Super + 0x8;
+            _offset_Size = _offset_Children + 0x8;
+            if (UnrealOptions::FFields)
+            {
+                _offset_ChildProperties = _offset_Children + 0x8;
+                _offset_Size += 0x8;
+            }
+            _offset_Script = _offset_Size + 0x8;
         }
 
     public:
         bool IsChildOf(UStruct* Other)
         {
-            for (auto Struct = this; Struct; Struct = Struct->GetSuperStruct())
+            for (auto Struct = this; Struct; Struct = Struct->Super)
             {
                 if (Struct == Other)
                 {
@@ -649,9 +616,9 @@ namespace UnrealCore
             static auto FunctionClass = UObject::FindClass(L"/Script/CoreUObject.Function");
 
             std::vector<UFunction*> ret;
-            for (auto Struct = this; Struct; Struct = Struct->GetSuperStruct())
+            for (auto Struct = this; Struct; Struct = Struct->Super)
             {
-                for (auto Child = Struct->GetChildren(); Child; Child = Child->GetNext())
+                for (auto Child = Struct->Children; Child; Child = Child->Next)
                 {
                     if (Child->IsA(FunctionClass))
                     {
@@ -671,9 +638,9 @@ namespace UnrealCore
 
             if (UnrealOptions::FFields)
             {
-                for (auto Struct = this; Struct; Struct = Struct->GetSuperStruct())
+                for (auto Struct = this; Struct; Struct = Struct->Super)
                 {
-                    for (auto Child = Struct->GetChildProperties(); Child; Child = Child->GetNext())
+                    for (auto Child = Struct->ChildProperties; Child; Child = Child->GetNext())
                     {
                         ret.push_back((UnrealProperty*)Child);
                     }
@@ -685,9 +652,9 @@ namespace UnrealCore
             else
             {
                 static auto PropertyClass = UObject::FindClass(L"/Script/CoreUObject.Property");
-                for (auto Struct = this; Struct; Struct = Struct->GetSuperStruct())
+                for (auto Struct = this; Struct; Struct = Struct->Super)
                 {
-                    for (auto Child = Struct->GetChildren(); Child; Child = Child->GetNext())
+                    for (auto Child = Struct->Children; Child; Child = Child->Next)
                     {
                         if (Child->IsA(PropertyClass))
                             ret.push_back((UnrealProperty*)Child);
@@ -707,11 +674,11 @@ namespace UnrealCore
 
             if (UnrealOptions::FFields)
             {
-                for (auto Struct = this; Struct; Struct = Struct->GetSuperStruct())
+                for (auto Struct = this; Struct; Struct = Struct->Super)
                 {
                     std::pair<UStruct*, std::vector<UnrealProperty*>> toadd;
                     toadd.first = Struct;
-                    for (auto Child = Struct->GetChildProperties(); Child; Child = Child->GetNext())
+                    for (auto Child = Struct->ChildProperties; Child; Child = Child->GetNext())
                     {
                         toadd.second.push_back((UnrealProperty*)Child);
                     }
@@ -721,11 +688,11 @@ namespace UnrealCore
             else
             {
                 static auto PropertyClass = UObject::FindClass(L"/Script/CoreUObject.Property");
-                for (auto Struct = this; Struct; Struct = Struct->GetSuperStruct())
+                for (auto Struct = this; Struct; Struct = Struct->Super)
                 {
                     std::pair<UStruct*, std::vector<UnrealProperty*>> toadd;
                     toadd.first = Struct;
-                    for (auto Child = Struct->GetChildren(); Child; Child = Child->GetNext())
+                    for (auto Child = Struct->Children; Child; Child = Child->Next)
                     {
                         if (Child->IsA(PropertyClass))
                             toadd.second.push_back((UnrealProperty*)Child);
@@ -767,33 +734,47 @@ namespace UnrealCore
     class UClass : public UStruct
     {
     public:
-        EClassCastFlags GetCastFlags()
-        {
-            return GetChild<EClassCastFlags>(Offsets::UClass_CastFlags);
-        }
+        OFFSET_PROP(EClassCastFlags, CastFlags);
+        OFFSET_PROP(UObject*, DefaultObject);
 
-        UObject* GetDefaultObject()
+        static void Init()
         {
-            return GetChild<UObject*>(Offsets::UClass_DefaultObject);
+            auto StructClass = UObject::FindClass(L"/Script/CoreUObject.Struct");
+            auto ClassClass = UObject::FindClass(L"/Script/CoreUObject.Class");
+
+            // Why is UClass so messy :(
+            if (EngineVersion >= 5.0f || ClassClass->Size == 0x238)
+                _offset_CastFlags = StructClass->Size + 0x28;
+            else if (EngineVersion >= 4.22f) // TODO Check 4.21
+                _offset_CastFlags = StructClass->Size + 0x20;
+            else
+                _offset_CastFlags = StructClass->Size + 0x30;
+
+            if (GameVersion > 19.40f)
+                _offset_DefaultObject = _offset_CastFlags + 0x38;
+            else if (EngineVersion == 4.22f || EngineVersion == 4.25f || EngineVersion == 4.26f)
+                _offset_DefaultObject = _offset_CastFlags + 0x48;
+            else
+                _offset_DefaultObject = _offset_CastFlags + 0x40;
         }
     };
 
     class UFunction : public UStruct
     {
     public:
-        void* GetExecFunc()
-        {
-            return GetChild<void*>(Offsets::UFunction_ExecFunc);
-        }
+        OFFSET_PROP(void*, ExecFunc);
+        OFFSET_PROP(EFunctionFlags, FunctionFlags);
 
-        EFunctionFlags GetFunctionFlags()
+        static void Init()
         {
-            return GetChild<EFunctionFlags>(Offsets::UFunction_FunctionFlags);
+            auto StructClass = UObject::FindClass(L"/Script/CoreUObject.Struct");
+            _offset_FunctionFlags = StructClass->Size;
+            _offset_ExecFunc = _offset_FunctionFlags + 0x28;
         }
 
         bool HasFunctionFlag(EFunctionFlags Flag)
         {
-            return (GetFunctionFlags() & Flag) != EFunctionFlags::FUNC_None;
+            return (FunctionFlags & Flag) != EFunctionFlags::FUNC_None;
         }
 
         UnrealProperty* GetReturnProp()
@@ -863,295 +844,14 @@ namespace UnrealCore
         }
     };
 
-    std::string FName::ToString()
-    {
-        static auto StringLib = UObject::FindObject(L"/Script/Engine.Default__KismetStringLibrary");
-        static auto Func = UObject::FindFunction(L"/Script/Engine.KismetStringLibrary.Conv_NameToString");
-        struct {
-            FName InName;
-            FString ReturnValue;
-        } args { *this };
-        StringLib->ProcessEvent(Func, &args);
-        auto ret = args.ReturnValue.ToString();
-        args.ReturnValue.Free();
-        return ret;
-    }
-
-    std::wstring FName::ToWString()
-    {
-        static auto StringLib = UObject::FindObject(L"/Script/Engine.Default__KismetStringLibrary");
-        static auto Func = UObject::FindFunction(L"/Script/Engine.KismetStringLibrary.Conv_NameToString");
-        struct {
-            FName InName;
-            FString ReturnValue;
-        } args { *this };
-        StringLib->ProcessEvent(Func, &args);
-        auto ret = args.ReturnValue.ToWString();
-        args.ReturnValue.Free();
-        return ret;
-    }
-
-    std::string UObject::GetPathName()
-    {
-        if (!this)
-            return "None";
-
-        static auto StringLib = UObject::FindObject(L"/Script/Engine.Default__KismetSystemLibrary");
-        static auto Func = UObject::FindFunction(L"/Script/Engine.KismetSystemLibrary.GetPathName");
-        struct {
-            UObject* Object;
-            FString ReturnValue;
-        } args { this };
-        StringLib->ProcessEvent(Func, &args);
-        auto ret = args.ReturnValue.ToString();
-        args.ReturnValue.Free();
-        return ret;
-    }
-
-    std::string UObject::GetFullName()
-    {
-        if (!this)
-            return "None";
-
-        return std::format("{} {}", GetClass()->GetName(), GetPathName());
-    }
-
-    std::string UObject::GetCPPName()
-    {
-        if (!this)
-            return "None";
-
-        // TODO I probably can move this to UClass
-        char Base = 'F';
-        static auto ActorClass = UObject::FindClass(L"/Script/Engine.Actor");
-        static auto ClassClass = UObject::FindClass(L"/Script/CoreUObject.Class");
-        if (IsA(ClassClass))
-        {
-            auto Class = (UClass*)this;
-            if (Class->IsChildOf(ActorClass)) Base = 'A';
-            else Base = 'U';
-        }
-        return Base + GetName();
-    }
-
-    bool UObject::IsA(class UClass* Other)
-    {
-        if (auto Class = GetClass())
-            return Class->IsChildOf(Other);
-
-        return false;
-    }
-
-    int32 UObject::GetChildOffset(const std::string& Name)
-    {
-        return GetClass()->GetChildOffset(Name);
-    }
-
-    UObject* UObject::FindFirstObjectOfClass(class UClass* ObjectClass)
-    {
-        for (int i = 0; i < Objects->Num(); i++)
-        {
-            auto Object = Objects->GetObject(i);
-            if (!Object || Object->IsDefaultObject())
-                continue;
-
-            if (Object->IsA(ObjectClass))
-                return Object;
-        }
-
-        return nullptr;
-    }
-
-    UFunction* UObject::GetFunction(const std::string& Name)
-    {
-        return GetClass()->GetChildFunction(Name);
-    }
-
-    UFunction* UStruct::GetChildFunction(const std::string& Name)
-    {
-        for (auto Func : GetFuncs())
-        {
-            if (Func->GetName() == Name)
-                return Func;
-        }
-
-        return nullptr;
-    }
-
-    std::string UnrealProperty::GetCPPType()
-    {
-        auto ret = std::format("void /*{}*/", GetClassName());
-
-        if (HasCastFlag(CASTCLASS_FFloatProperty)) ret = "float";
-        else if (HasCastFlag(CASTCLASS_FDoubleProperty)) ret = "double";
-        else if (HasCastFlag(CASTCLASS_FInt8Property)) ret = "int8";
-        else if (HasCastFlag(CASTCLASS_FInt16Property)) ret = "int16";
-        else if (HasCastFlag(CASTCLASS_FIntProperty)) ret = "int32";
-        else if (HasCastFlag(CASTCLASS_FInt64Property)) ret = "int64";
-        else if (HasCastFlag(CASTCLASS_FUInt16Property)) ret = "uint16";
-        else if (HasCastFlag(CASTCLASS_FUInt32Property)) ret = "uint32";
-        else if (HasCastFlag(CASTCLASS_FUInt64Property)) ret = "uint64";
-        else if (HasCastFlag(CASTCLASS_FNameProperty)) ret = "FName";
-        else if (HasCastFlag(CASTCLASS_FTextProperty)) ret = "FText";
-        else if (HasCastFlag(CASTCLASS_FStrProperty)) ret = "FString";
-        else if (HasCastFlag(CASTCLASS_FEnumProperty))
-        {
-            ret = GetChild<UEnum*>(UnrealOptions::PropSize + 8)->GetName();
-        }
-        else if (HasCastFlag(CASTCLASS_FStructProperty))
-        {
-            ret = GetChild<UStruct*>(UnrealOptions::PropSize)->GetCPPName();
-        }
-        else if (HasCastFlag(CASTCLASS_FBoolProperty))
-        {
-            ret = "bool";
-            // auto FieldMask = GetChild<uint8>(UnrealOptions::PropSize + 3);
-            // bool IsNativeBool = FieldMask == 0xFF;
-            // if (IsNativeBool)
-            // {
-            //     ret = "bool";
-            // }
-            // else
-            // {
-            //     ret = "bool /* bit */";
-            // }
-        }
-        else if (HasCastFlag(CASTCLASS_FArrayProperty))
-        {
-            ret = std::format("TArray<{}>", GetChild<UnrealProperty*>(UnrealOptions::PropSize + (UnrealOptions::ArrayThing ? 8 : 0))->GetCPPType());
-        }
-        else if (HasCastFlag(CASTCLASS_FSetProperty))
-        {
-            ret = std::format("TSet<{}>", GetChild<UnrealProperty*>(UnrealOptions::PropSize)->GetCPPType());
-        }
-        else if (HasCastFlag(CASTCLASS_FMapProperty))
-        {
-            auto Key = GetChild<UnrealProperty*>(UnrealOptions::PropSize);
-            auto Val = GetChild<UnrealProperty*>(UnrealOptions::PropSize + 8);
-            ret = std::format("TMap<{}, {}>", Key->GetCPPType(), Val->GetCPPType());
-        }
-        else if (HasCastFlag(CASTCLASS_FClassProperty))
-        {
-            auto Meta = GetChild<UClass*>(UnrealOptions::PropSize + 8);
-            if (Meta)
-            {
-                ret = std::format("TSubclassOf<{}>", Meta->GetCPPName());
-            }
-            else
-            {
-                ret = "UClass*";
-            }
-        }
-        else if (HasCastFlag(CASTCLASS_FObjectProperty))
-        {
-            ret = std::format("{}*", GetChild<UClass*>(UnrealOptions::PropSize)->GetCPPName());
-        }
-        else if (HasCastFlag(CASTCLASS_FSoftObjectProperty))
-        {
-            ret = std::format("TSoftObjectPtr<{}>", GetChild<UClass*>(UnrealOptions::PropSize)->GetCPPName());
-        }
-        else if (HasCastFlag(CASTCLASS_FByteProperty))
-        {
-            if (auto Enum = GetChild<UEnum*>(UnrealOptions::PropSize))
-            {
-                ret = Enum->GetName();
-            }
-            else
-            {
-                ret = "uint8";
-            }
-        }
-
-        return ret;
-    }
-
-
     static void InitUnrealCore()
     {
+        UObjectArray::Init();
         UObject::Init();
-
-        // FMemory::Realloc
-        {
-            // 4.1
-            auto Addr = Memcury::Scanner::FindPattern("4C 8B D1 48 8B 0D ? ? ? ? 48 85 C9 75 ? 49 8B CA").GetAs<void*>();
-
-            if (!Addr) // 20.40, 24.40, 26.30
-                Addr = Memcury::Scanner::FindPattern("48 89 5C 24 ? 48 89 74 24 ? 57 48 83 EC 20 48 8B F1 41 8B D8 48 8B 0D ? ? ? ? 48 8B FA").GetAs<void*>();
-
-            if (!Addr) // Honestly forgot
-                Addr = Memcury::Scanner::FindPattern("48 89 5C 24 ? 48 89 74 24 ? 57 48 83 EC 20 48 8B F1 41 8B D8 48 8B 0D ? ? ? ? E8").GetAs<void*>();
-
-            if (!Addr) // 7.30
-                Addr = Memcury::Scanner::FindPattern("48 89 5C 24 ? 48 89 74 24 ? 57 48 83 EC 20 48 8B F1 41 8B D8 48 8B 0D").GetAs<void*>();
-
-            CheckAddr("Failed to find FMemory::Realloc");
-
-            FMemory::Init(Addr);
-        }
-
-        // EngineVersion and GameVersion
-        {
-            static auto SystemLib = UObject::FindObject(L"/Script/Engine.Default__KismetSystemLibrary");
-            static auto Func = UObject::FindFunction(L"/Script/Engine.KismetSystemLibrary.GetEngineVersion");
-            FString Ver;
-            SystemLib->ProcessEvent(Func, &Ver);
-            auto VerStr = Ver.ToString();
-            Ver.Free();
-            EngineVersion = std::stof(VerStr);
-            GameVersion = std::stof(VerStr.substr(VerStr.find_last_of('-') + 1));
-            if (VerStr.starts_with("4.26.1"))
-                EngineVersion = 4.261f;
-            else if (VerStr.starts_with("5.1.1"))
-                EngineVersion = 5.11f;
-            // UnrealMessageBox("{}\n{}", EngineVersion, GameVersion);
-        }
-
-        if (GameVersion >= 19.0f)
-            UnrealOptions::BRMap = L"Artemis_Terrain";
-        else if (GameVersion >= 11.0f)
-            UnrealOptions::BRMap = L"Apollo_Terrain";
-
-        UnrealOptions::ChunkedObjectArray = EngineVersion >= 4.22f; // TODO Check 4.21
-        UnrealOptions::FFields = EngineVersion >= 4.25f;
-        UnrealOptions::Doubles = GameVersion >= 21.0f; // FUN FACT: 20.40 uses doubles for FVector, FRotator, etc. BUT in kismet script gets stored as floats!!! There goes an hour of my life!
-        UnrealOptions::ShortName = GameVersion >= 20.0f; // Idk when it happened, probably 20.00
-        UnrealOptions::ArrayThing = EngineVersion >= 5.11f;
-
-        Offsets::UObject_ObjectFlags = 0x8;
-        Offsets::UObject_Class = 0x10;
-        Offsets::UObject_NamePrivate = 0x18;
-        Offsets::UObject_Outer = 0x20; // Even tho FName gets shorter eventually, it pads out to always be these offsets
-
-        Offsets::UField_Next = 0x28;
-
-        Offsets::UStruct_SuperStruct = 0x30;
-        if (EngineVersion >= 4.22f) // TODO Check 4.21
-            Offsets::UStruct_SuperStruct += 0x10;
-
-        Offsets::UStruct_Children = Offsets::UStruct_SuperStruct + 0x8;
-        Offsets::UStruct_Size = Offsets::UStruct_Children + 0x8;
-        if (UnrealOptions::FFields)
-        {
-            Offsets::UStruct_ChildProperties = Offsets::UStruct_Children + 0x8;
-            Offsets::UStruct_Size += 0x8;
-        }
-        Offsets::UStruct_Script = Offsets::UStruct_Size + 0x8;
-
-        Offsets::UProperty_PropertyFlags = 0x38;
-        Offsets::UProperty_Offset = 0x44;
-
-        auto StructClass = UObject::FindClass(L"/Script/CoreUObject.Struct");
-        auto ClassClass = UObject::FindClass(L"/Script/CoreUObject.Class");
-        Offsets::UFunction_FunctionFlags = StructClass->GetSize();
-        Offsets::UFunction_ExecFunc = Offsets::UFunction_FunctionFlags + 0x28;
-
-        // Why is UClass so messy :(
-        if (EngineVersion >= 5.0f || ClassClass->GetSize() == 0x238)
-            Offsets::UClass_CastFlags = StructClass->GetSize() + 0x28;
-        else if (EngineVersion >= 4.22f) // TODO Check 4.21
-            Offsets::UClass_CastFlags = StructClass->GetSize() + 0x20;
-        else
-            Offsets::UClass_CastFlags = StructClass->GetSize() + 0x30;
+        UField::Init();
+        UStruct::Init();
+        UProperty::Init();
+        UClass::Init();
 
         // 19.40 (ue5.0) = 0x40
         // 18.40 (ue4.26.1) = 0x40
@@ -1162,23 +862,8 @@ namespace UnrealCore
         // 7.30  (ue4.22) = 0x48
         // ????  (ue4.21) = ????
         // 4.1   (ue4.20) = 0x40
-#if 1
-        if (GameVersion > 19.40f)
-            Offsets::UClass_DefaultObject = Offsets::UClass_CastFlags + 0x38;
-        else if (EngineVersion == 4.22f || EngineVersion == 4.25f || EngineVersion == 4.26f)
-            Offsets::UClass_DefaultObject = Offsets::UClass_CastFlags + 0x48;
-        else
-            Offsets::UClass_DefaultObject = Offsets::UClass_CastFlags + 0x40;
-#else
-        if (EngineVersion >= 5.0f || ClassClass->GetSize() == 0x238)
-            Offsets::UClass_DefaultObject = Offsets::UClass_CastFlags + 0x40;
-        else if (EngineVersion >= 4.25f) // TODO Check 4.21
-            Offsets::UClass_DefaultObject = Offsets::UClass_CastFlags + 0x48;
-        else
-            Offsets::UClass_DefaultObject = Offsets::UClass_CastFlags + 0x40;
-#endif
 
-        UnrealOptions::PropSize = UObject::FindClass(L"/Script/CoreUObject.Property")->GetSize();
+        UnrealOptions::PropSize = UObject::FindClass(L"/Script/CoreUObject.Property")->Size;
 
         if (UnrealOptions::FFields)
         {

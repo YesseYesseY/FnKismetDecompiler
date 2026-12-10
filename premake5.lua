@@ -9,6 +9,7 @@ project "KismetDecompiler"
     objdir "obj"
     files {
         "Src/*.cpp",
+        "Src/*.hpp",
     }
     -- includedirs {
     -- }

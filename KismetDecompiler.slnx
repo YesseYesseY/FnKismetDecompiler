@@ -4,5 +4,7 @@
     <Platform Name="x64" />
   </Configurations>
   <Project Path="KismetDecompiler.vcxproj" Id="96C2453D-82BB-648F-ABED-49149745449B">
+    <BuildType Solution="Release|x64" Project="Release" />
+    <Platform Solution="Release|x64" Project="x64" />
   </Project>
 </Solution>

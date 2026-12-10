@@ -10,7 +10,7 @@ using namespace UnrealCore;
 
 #define MessageBox(...) MessageBoxA(NULL, std::format(__VA_ARGS__).c_str(), "KismetDecompiler", MB_OK)
 
-#define FNVER 2630
+// #define FNVER 2630
 #if FNVER == 1940
 #define BR_MAP L"Artemis_Terrain"
 #define REQEXIT 0x15F7BDC
@@ -28,8 +28,8 @@ using namespace UnrealCore;
 #endif
 
 #define SEARCH_FOR_UNKNOWNS 0
-#define LOAD_BR_MAP 1
-#define DECOMP_ALL_BLUEPRINTS 1
+#define LOAD_BR_MAP 0
+#define DECOMP_ALL_BLUEPRINTS 0
 #define DUMP_OBJECTS 0
 #define PROCESS_DATA_ASSETS 0 // Warning: Very slow! If you can use FModel just use that instead // wine has now stopped crashing FModel so this is basically useless
 

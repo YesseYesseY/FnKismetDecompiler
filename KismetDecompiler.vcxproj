@@ -50,7 +50,17 @@
     </ProjectReference>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClInclude Include="Src\KismetDecompiler.hpp" />
+    <ClInclude Include="Src\KismetDisassembler.hpp" />
+    <ClInclude Include="Src\Memcury.hpp" />
+    <ClInclude Include="Src\UnrealContainers.hpp" />
+    <ClInclude Include="Src\UnrealCore.hpp" />
+    <ClInclude Include="Src\UnrealCoreEnums.hpp" />
+    <ClInclude Include="Src\Utils.hpp" />
+  </ItemGroup>
+  <ItemGroup>
     <ClCompile Include="Src\Main.cpp" />
+    <ClCompile Include="Src\UnrealCore.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">

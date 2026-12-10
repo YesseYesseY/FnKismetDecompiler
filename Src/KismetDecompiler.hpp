@@ -913,7 +913,7 @@ public:
 
                 static auto MathLibClass = UObject::FindClass(L"/Script/Engine.KismetMathLibrary");
                 auto FuncName = Func->GetNameSafe();
-                if (Func->GetOuter() == MathLibClass)
+                if (Func->Outer == MathLibClass)
                 {
                     if (FuncName.starts_with("Add_")) BasicStaticMathOp("+")
                     else if (FuncName.starts_with("Multiply_")) BasicStaticMathOp("*")
@@ -1007,7 +1007,7 @@ public:
                 if (!StaticParsed)
                 {
                     if (!CalledFromContext && Func->HasFunctionFlag(EFunctionFlags::FUNC_Static))
-                        Out += std::format("{}::", Func->GetOuter()->GetCPPName());
+                        Out += std::format("{}::", Func->Outer->GetCPPName());
                     Out += std::format("{}(", Func->GetNameSafe());
                     ArgsLoop();
                     Out += ")";
@@ -1599,7 +1599,7 @@ LetLogic:
     std::string Disassemble(UFunction* Function)
     {
         CurrentFunc = Function;
-        Script = Function->GetScript();
+        Script = Function->Script;
         OutLine("// Script Size: {}", Script.Num());
         std::string rettype = "void";
         if (auto retprop = Function->GetReturnProp())
@@ -1653,7 +1653,7 @@ LetLogic:
         static auto FunctionClass = UObject::FindClass(L"/Script/CoreUObject.Function");
         for (auto Func : Class->GetFuncs(false))
         {
-            Script = Func->GetScript();
+            Script = Func->Script;
             ScriptIndex = 0;
             CurrentFunc = Func;
             while (ScriptIndex < Script.Num())
@@ -1662,11 +1662,11 @@ LetLogic:
             }
         }
 
-        Out += std::format("class {} : public {}\n{{\n", Class->GetCPPName(), Class->GetSuperStruct()->GetCPPName());
+        Out += std::format("class {} : public {}\n{{\n", Class->GetCPPName(), Class->Super->GetCPPName());
         AddIndent();
         auto Things = Class->GetPropsAdvanced();
         std::reverse(Things.begin(), Things.end());
-        auto MainDefault = CurrentClass->GetDefaultObject();
+        auto MainDefault = CurrentClass->DefaultObject;
 #if !PrintProps
         MainDefault = nullptr;
 #endif
@@ -1674,7 +1674,7 @@ LetLogic:
         {
             for (auto Thing : Things)
             {
-                auto CmpDefault = ((UClass*)Thing.first)->GetDefaultObject();
+                auto CmpDefault = ((UClass*)Thing.first)->DefaultObject;
                 if (!CmpDefault)
                     continue;
 
@@ -1731,9 +1731,9 @@ ProcessTheDefault:
 
     std::string ProcessDataAsset(UObject* Object)
     {
-        Out += std::format("class {} : public {}\n{{\n", Object->GetNameSafe(), Object->GetClass()->GetCPPName());
+        Out += std::format("class {} : public {}\n{{\n", Object->GetNameSafe(), Object->ClassPrivate->GetCPPName());
         AddIndent();
-        for (auto Prop : Object->GetClass()->GetProps())
+        for (auto Prop : Object->ClassPrivate->GetProps())
         {
             Indent();
             Out += std::format("{} {} = ", Prop->GetCPPType(), Prop->GetNameSafe());

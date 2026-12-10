@@ -933,7 +933,7 @@ LetLogic:
     std::string Disassemble(UFunction* Function)
     {
         CurrentFunc = Function;
-        Script = Function->GetScript();
+        Script = Function->Script;
         OutLine("// Script Size: {}", Script.Num());
         OutLine("void {}()", Function->GetName());
         OutLine("{{");
@@ -952,7 +952,7 @@ LetLogic:
 
     std::string Disassemble(UClass* Class)
     {
-        for (auto Child = Class->GetChildren(); Child; Child = Child->GetNext())
+        for (auto Child = Class->Children; Child; Child = Child->Next)
         {
             static auto FunctionClass = UObject::FindClass(L"/Script/CoreUObject.Function");
             if (!Child->IsA(FunctionClass)) continue;
