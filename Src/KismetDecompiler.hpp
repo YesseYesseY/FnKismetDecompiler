@@ -1606,22 +1606,7 @@ LetLogic:
             rettype = retprop->GetCPPType();
 
         Indent();
-        Out += std::format("{} {}(", rettype, Function->GetNameSafe());
-        std::vector<UnrealProperty*> Parms;
-        for (auto Prop : Function->GetProps(false))
-        {
-            if (Prop->HasPropertyFlag(CPF_Parm))
-            {
-                Parms.push_back(Prop);
-            }
-        }
-        for (int i = 0; i < Parms.size(); i++)
-        {
-            Out += std::format("{}{} {}", Parms[i]->GetCPPType(), Parms[i]->HasPropertyFlag(CPF_OutParm) ? "*" : "", Parms[i]->GetNameSafe());
-            if (i != Parms.size() - 1)
-                Out += ", ";
-        }
-        Out += ")\n";
+        Out += std::format("{} {}({})\n", rettype, Function->GetNameSafe(), Function->GetParmsString());
         OutLine("{{");
         AddIndent();
         ScriptIndex = 0;
@@ -1662,7 +1647,7 @@ LetLogic:
             }
         }
 
-        Out += std::format("class {} : public {}\n{{\n", Class->GetCPPName(), Class->Super->GetCPPName());
+        Out += std::format("// {}\nclass {} : public {}\n{{\n", Class->GetFullName(), Class->GetCPPName(), Class->Super->GetCPPName());
         AddIndent();
         auto Things = Class->GetPropsAdvanced();
         std::reverse(Things.begin(), Things.end());

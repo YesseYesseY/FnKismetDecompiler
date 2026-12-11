@@ -200,6 +200,24 @@ namespace UnrealCore
                 ret = "uint8";
             }
         }
+        else if (HasCastFlag(CASTCLASS_FMulticastDelegateProperty))
+        {
+            auto Func = GetChild<UFunction*>(UnrealOptions::PropSize);
+            auto RetProp = Func->GetReturnProp();
+            auto RetType = RetProp ? RetProp->GetCPPType() : "void";
+            ret = std::format("TMulticastDelegate<{}({})>", RetType, Func->GetParmsString());
+        }
+        else if (HasCastFlag(CASTCLASS_FDelegateProperty))
+        {
+            auto Func = GetChild<UFunction*>(UnrealOptions::PropSize);
+            auto RetProp = Func->GetReturnProp();
+            auto RetType = RetProp ? RetProp->GetCPPType() : "void";
+            ret = std::format("TDelegate<{}({})>", RetType, Func->GetParmsString());
+        }
+        else if (HasCastFlag(CASTCLASS_FInterfaceProperty))
+        {
+            ret = std::format("TScriptInterface<I{}>", GetChild<UClass*>(UnrealOptions::PropSize)->GetNameSafe());
+        }
 
         return ret;
     }

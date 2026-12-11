@@ -837,6 +837,39 @@ namespace UnrealCore
 
             return nullptr;
         }
+
+        std::vector<UnrealProperty*> GetParms(bool IncludeReturn = false)
+        {
+            std::vector<UnrealProperty*> Ret;
+
+            for (auto Prop : GetProps(false))
+            {
+                if (!Prop->HasPropertyFlag(CPF_Parm))
+                    continue;
+
+                if (!IncludeReturn && Prop->HasPropertyFlag(CPF_ReturnParm))
+                    continue;
+                    
+                Ret.push_back(Prop);
+            }
+
+            return Ret;
+        }
+
+        std::string GetParmsString()
+        {
+            std::string Ret;
+
+            std::vector<UnrealProperty*> Parms = GetParms();
+            for (int i = 0; i < Parms.size(); i++)
+            {
+                Ret += std::format("{}{} {}", Parms[i]->GetCPPType(), Parms[i]->HasPropertyFlag(CPF_OutParm) ? "*" : "", Parms[i]->GetNameSafe());
+                if (i != Parms.size() - 1)
+                    Ret += ", ";
+            }
+
+            return Ret;
+        }
     };
 
     struct FWeakObjectPtr
