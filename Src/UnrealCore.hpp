@@ -17,30 +17,18 @@ public: \
 
 namespace UnrealCore
 {
-    namespace Offsets
-    {
-        static int32 FField_Next = -1;
-        static int32 FField_Name = -1;
-        static int32 FField_Class = -1;
-
-        static int32 FFieldClass_CastFlags = -1;
-
-        static int32 FProperty_Offset = -1;
-        static int32 FProperty_PropertyFlags = -1;
-    }
-
     namespace UnrealOptions
     {
-        static bool ChunkedObjectArray = false;
-        static bool FFields = false;
-        static bool Doubles = false;
-        static bool ShortName = false;
-        static bool ArrayThing = false;
-        static int32 PropSize = -1;
+        extern inline bool ChunkedObjectArray = false;
+        extern inline bool FFields = false;
+        extern inline bool Doubles = false;
+        extern inline bool ShortName = false;
+        extern inline bool ArrayThing = false;
+        extern inline int32 PropSize = -1;
     }
 
-    static inline float EngineVersion = -1.0f;
-    static inline float GameVersion = -1.0f;
+    extern inline float EngineVersion = -1.0f;
+    extern inline float GameVersion = -1.0f;
 
     class FName
     {
@@ -265,7 +253,7 @@ namespace UnrealCore
                     EngineVersion = 4.261f;
                 else if (VerStr.starts_with("5.1.1"))
                     EngineVersion = 5.11f;
-                UnrealMessageBox("{}\n{}", EngineVersion, GameVersion);
+                // UnrealMessageBox("{}\n{}", EngineVersion, GameVersion);
             }
 
             UnrealOptions::ChunkedObjectArray = EngineVersion >= 4.22f; // TODO Check 4.21
@@ -405,6 +393,69 @@ namespace UnrealCore
         }
     };
 
+    class FFieldClass
+    {
+    public:
+        OFFSET_PROP(FName, Name);
+        OFFSET_PROP(EClassCastFlags, CastFlags);
+
+        static void Init()
+        {
+            _offset_Name = 0x0;
+            _offset_CastFlags = 0x10;
+        }
+
+        std::string GetName()
+        {
+            return Name.ToString();
+        }
+    };
+
+    class FField
+    {
+    public:
+        OFFSET_PROP(FField*, Next);
+        OFFSET_PROP(FFieldClass*, Class);
+        OFFSET_PROP(FName, Name);
+
+        static void Init()
+        {
+            bool ShortVariant = EngineVersion >= 5.1f; // Idk when this happened
+
+            _offset_Class = 0x8;
+            _offset_Next = ShortVariant ? 0x18 : 0x20;
+            _offset_Name = _offset_Next + 0x8;
+        }
+    };
+
+    class FProperty : public FField
+    {
+    public:
+        OFFSET_PROP(int32, Size);
+        OFFSET_PROP(EPropertyFlags, PropertyFlags);
+        OFFSET_PROP(int32, Offset);
+
+        static void Init()
+        {
+            bool ShortVariant = EngineVersion >= 5.1f; // Idk when this happened
+
+            _offset_PropertyFlags = UnrealOptions::ShortName ? 0x38 : 0x40;
+            _offset_Offset = _offset_PropertyFlags + 0xC;
+
+            if (UnrealOptions::FFields)
+                UnrealOptions::PropSize = UnrealOptions::ShortName ? 0x70 : 0x78;
+
+            if (ShortVariant)
+            {
+                _offset_PropertyFlags -= 8;
+                _offset_Offset -= 8;
+                UnrealOptions::PropSize -= 8;
+            }
+
+            _offset_Size = _offset_PropertyFlags - 4;
+        }
+    };
+
     class UProperty : public UField
     {
     public:
@@ -462,10 +513,7 @@ namespace UnrealCore
                 return "None";
 
             if (UnrealOptions::FFields)
-            {
-                FName name = *(FName*)(int64(this) + Offsets::FField_Name);
-                return name.ToString();
-            }
+                return reinterpret_cast<FField*>(this)->Name.ToString();
 
             return reinterpret_cast<UObject*>(this)->GetName();
         }
@@ -523,7 +571,7 @@ namespace UnrealCore
                 return nullptr;
 
             if (UnrealOptions::FFields)
-                return *(UnrealProperty**)(int64(this) + Offsets::FField_Next);
+                return reinterpret_cast<UnrealProperty*>(reinterpret_cast<FField*>(this)->Next);
 
             return reinterpret_cast<UnrealProperty*>(reinterpret_cast<UField*>(this)->Next);
         }
@@ -534,7 +582,7 @@ namespace UnrealCore
                 return -1;
 
             if (UnrealOptions::FFields)
-                return *(int32*)(int64(this) + Offsets::FProperty_Offset);
+                return reinterpret_cast<FProperty*>(this)->Offset;
 
             return reinterpret_cast<UProperty*>(this)->Offset;
         }
@@ -545,7 +593,7 @@ namespace UnrealCore
                 return CPF_None;
 
             if (UnrealOptions::FFields)
-                return *(EPropertyFlags*)(int64(this) + Offsets::FProperty_PropertyFlags);
+                return reinterpret_cast<FProperty*>(this)->PropertyFlags;
 
             return reinterpret_cast<UProperty*>(this)->PropertyFlags;
         }
@@ -556,7 +604,7 @@ namespace UnrealCore
                 return 0;
 
             if (UnrealOptions::FFields)
-                return *(int32*)(int64(this) + Offsets::FProperty_PropertyFlags - 4);
+                return reinterpret_cast<FProperty*>(this)->Size;
 
             return reinterpret_cast<UProperty*>(this)->Size;
         }
@@ -569,7 +617,7 @@ namespace UnrealCore
             return (GetPropertyFlags() & Flag) != CPF_None;
         }
 
-        std::string GetCPPType();
+        std::string GetCPPType(); // TODO: Change to native GetCPPType?
     };
 
     class UStruct : public UField
@@ -846,12 +894,18 @@ namespace UnrealCore
 
     static void InitUnrealCore()
     {
-        UObjectArray::Init();
         UObject::Init();
+        UObjectArray::Init();
         UField::Init();
         UStruct::Init();
         UProperty::Init();
         UClass::Init();
+
+        UnrealOptions::PropSize = UObject::FindClass(L"/Script/CoreUObject.Property")->Size;
+
+        FField::Init();
+        FFieldClass::Init();
+        FProperty::Init();
 
         // 19.40 (ue5.0) = 0x40
         // 18.40 (ue4.26.1) = 0x40
@@ -862,30 +916,5 @@ namespace UnrealCore
         // 7.30  (ue4.22) = 0x48
         // ????  (ue4.21) = ????
         // 4.1   (ue4.20) = 0x40
-
-        UnrealOptions::PropSize = UObject::FindClass(L"/Script/CoreUObject.Property")->Size;
-
-        if (UnrealOptions::FFields)
-        {
-            bool ShortVariant = EngineVersion >= 5.1f; // Idk when this happened
-
-            Offsets::FField_Class = 0x8;
-            Offsets::FField_Next = ShortVariant ? 0x18 : 0x20;
-            Offsets::FField_Name = Offsets::FField_Next + 0x8;
-
-            Offsets::FFieldClass_CastFlags = 0x10;
-
-            Offsets::FProperty_PropertyFlags = UnrealOptions::ShortName ? 0x38 : 0x40;
-            Offsets::FProperty_Offset = Offsets::FProperty_PropertyFlags + 0xC;
-
-            UnrealOptions::PropSize = UnrealOptions::ShortName ? 0x70 : 0x78;
-
-            if (ShortVariant)
-            {
-                Offsets::FProperty_PropertyFlags -= 8;
-                Offsets::FProperty_Offset -= 8;
-                UnrealOptions::PropSize -= 8;
-            }
-        }
     }
 }

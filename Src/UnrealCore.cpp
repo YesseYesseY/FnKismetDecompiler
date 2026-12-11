@@ -211,11 +211,10 @@ namespace UnrealCore
 
         if (UnrealOptions::FFields)
         {
-            auto Class = *(void**)(int64(this) + Offsets::FField_Class);
+            auto Class = reinterpret_cast<FField*>(this)->Class;
             if (!Class)
                 return "None";
-            auto name = *(FName*)(Class);
-            return name.ToString();
+            return Class->GetName();
         }
 
         return reinterpret_cast<UObject*>(this)->ClassPrivate->GetName();
@@ -227,10 +226,7 @@ namespace UnrealCore
             return CASTCLASS_None;
 
         if (UnrealOptions::FFields)
-        {
-            auto Class = *(void**)(int64(this) + Offsets::FField_Class);
-            return *(EClassCastFlags*)(int64(Class) + Offsets::FFieldClass_CastFlags);
-        }
+            return reinterpret_cast<FField*>(this)->Class->CastFlags;
 
         return reinterpret_cast<UObject*>(this)->ClassPrivate->CastFlags;
     }

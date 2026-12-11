@@ -10,26 +10,15 @@ using namespace UnrealCore;
 
 #define MessageBox(...) MessageBoxA(NULL, std::format(__VA_ARGS__).c_str(), "KismetDecompiler", MB_OK)
 
-// #define FNVER 2630
-#if FNVER == 1940
-#define BR_MAP L"Artemis_Terrain"
-#define REQEXIT 0x15F7BDC
-#elif FNVER == 2040
-#define BR_MAP L"Artemis_Terrain"
-#define REQEXIT 0x1CB7F7C
-#elif FNVER == 2440 // NOTE: When injecting on any builds ch4+ you should inject it with a playlist loaded instead
-#define BR_MAP L"Asteria_Terrain"
-#define REQEXIT 0x193E6EC
-#elif FNVER == 2630
-#define BR_MAP L"Asteria_Terrain"
-#define REQEXIT 0x31E946C
-#else // Athena_Terrain doesn't crash like the other maps so it's fine to default to it
-#define BR_MAP L"Athena_Terrain"
-#endif
+// ReqExits
+// 19.40 0x15F7BDC
+// 20.40 0x1CB7F7C
+// 24.40 0x193E6EC
+// 26.30 0x31E946C
 
 #define SEARCH_FOR_UNKNOWNS 0
 #define LOAD_BR_MAP 0
-#define DECOMP_ALL_BLUEPRINTS 0
+#define DECOMP_ALL_BLUEPRINTS 1
 #define DUMP_OBJECTS 0
 #define PROCESS_DATA_ASSETS 0 // Warning: Very slow! If you can use FModel just use that instead // wine has now stopped crashing FModel so this is basically useless
 
@@ -49,8 +38,6 @@ DWORD MainThread(HMODULE Module)
     auto BlueprintGeneratedClassClass = UObject::FindClass(L"/Script/Engine.BlueprintGeneratedClass");
     auto PrimaryDataAssetClass = UObject::FindClass(L"/Script/Engine.PrimaryDataAsset");
 
-    // MessageBox("{}", EngineVersion);
-
 #ifdef REQEXIT
     DWORD yes;
     auto PatchAddr = (uintptr_t)GetModuleHandleW(NULL) + REQEXIT;
@@ -60,12 +47,26 @@ DWORD MainThread(HMODULE Module)
 #endif
 
 #if LOAD_BR_MAP
+    // TODO: Chapter 5 and Season OG
+    const wchar_t* MapCmd = L"open Helios_Terrain";
+
+    if (GameVersion < 11.0f)
+        MapCmd = L"open Athena_Terrain";
+    else if (GameVersion < 19.0f)
+        MapCmd = L"open Apollo_Terrain";
+    else if (GameVersion < 23.0f)
+        MapCmd = L"open Artemis_Terrain";
+    else if (GameVersion < 27.0f)
+        MapCmd = L"open Asteria_Terrain";
+    else if (GameVersion < 28.0f)
+        MapCmd = L"open Athena_Terrain"; // TODO: Check if this is the name of Chapter 4: Season OG map
+
     auto SystemLib = UObject::FindObject(L"/Script/Engine.Default__KismetSystemLibrary");
     struct {
         UObject* WorldContext;
         FString Cmd;
         UObject* Player;
-    } args { UObject::FindObject(L"/Game/Maps/Frontend.Frontend"), L"open " BR_MAP };
+    } args { UObject::FindObject(L"/Game/Maps/Frontend.Frontend"), MapCmd };
     SystemLib->ProcessEvent("ExecuteConsoleCommand", &args);
 
     MessageBox("Click OK when fully loaded into the map");
