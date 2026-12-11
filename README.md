@@ -5,11 +5,15 @@ Kismet decompiler for fortnite
 Versions below the unreal versions are fortnite builds i've tested it on
  - UE4.20 - Supported
    - 4.1
+ - UE4.21 - Supported
+   - 6.31
  - UE4.22 - Supported
    - 7.30
  - UE4.23 - Supported
    - 8.51
    - 10.40
+ - UE4.24 - Supported
+   - 11.50
  - UE4.25 - Supported
    - 12.41
  - UE4.26 - Supported

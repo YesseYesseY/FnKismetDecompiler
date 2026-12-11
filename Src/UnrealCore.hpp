@@ -256,7 +256,7 @@ namespace UnrealCore
                 // UnrealMessageBox("{}\n{}", EngineVersion, GameVersion);
             }
 
-            UnrealOptions::ChunkedObjectArray = EngineVersion >= 4.22f; // TODO Check 4.21
+            UnrealOptions::ChunkedObjectArray = EngineVersion >= 4.21f;
             UnrealOptions::FFields = EngineVersion >= 4.25f;
             UnrealOptions::Doubles = GameVersion >= 21.0f; // FUN FACT: 20.40 uses doubles for FVector, FRotator, etc. BUT in kismet script gets stored as floats!!! There goes an hour of my life!
             UnrealOptions::ShortName = GameVersion >= 20.0f; // Idk when it happened, probably 20.00
@@ -632,7 +632,7 @@ namespace UnrealCore
         static void Init()
         {
             _offset_Super = 0x30;
-            if (EngineVersion >= 4.22f) // TODO Check 4.21
+            if (EngineVersion >= 4.22f)
                 _offset_Super += 0x10;
 
             _offset_Children = _offset_Super + 0x8;
@@ -793,7 +793,7 @@ namespace UnrealCore
             // Why is UClass so messy :(
             if (EngineVersion >= 5.0f || ClassClass->Size == 0x238)
                 _offset_CastFlags = StructClass->Size + 0x28;
-            else if (EngineVersion >= 4.22f) // TODO Check 4.21
+            else if (EngineVersion >= 4.22f)
                 _offset_CastFlags = StructClass->Size + 0x20;
             else
                 _offset_CastFlags = StructClass->Size + 0x30;
@@ -906,15 +906,5 @@ namespace UnrealCore
         FField::Init();
         FFieldClass::Init();
         FProperty::Init();
-
-        // 19.40 (ue5.0) = 0x40
-        // 18.40 (ue4.26.1) = 0x40
-        // 14.60 (ue4.26) = 0x48
-        // 12.41 (ue4.25) = 0x48
-        // ????? (ue4.24) = ????
-        // 10.40 (ue4.23) = 0x40
-        // 7.30  (ue4.22) = 0x48
-        // ????  (ue4.21) = ????
-        // 4.1   (ue4.20) = 0x40
     }
 }
